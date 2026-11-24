@@ -7,5 +7,7 @@ timer_node:
     configure_speed_of_sound: true
     enable_imu: true
     correct_sonar_clock_offset: true
+    # Negative selects 25 ms at 5 Hz (LF) or an estimated 6.25 ms at 20 Hz (HF).
+    inter_fov_delay: -1.0
     sonar_frame: "sonar_frame"
     imu_frame: "sonar_imu_frame"

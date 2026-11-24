@@ -45,6 +45,7 @@ def generate_launch_description():
         DeclareLaunchArgument('sync_time', default_value='true'),
         DeclareLaunchArgument('enable_imu', default_value='true'),
         DeclareLaunchArgument('correct_sonar_clock_offset', default_value='true'),
+        DeclareLaunchArgument('inter_fov_delay', default_value='-1.0'),
         DeclareLaunchArgument('sonar_frame', default_value='sonar_frame'),
         DeclareLaunchArgument('imu_frame', default_value='sonar_imu_frame'),
         Node(
@@ -60,6 +61,7 @@ def generate_launch_description():
                         {'sync_time_on_startup': LaunchConfiguration('sync_time')},
                         {'enable_imu': LaunchConfiguration('enable_imu')},
                         {'correct_sonar_clock_offset': LaunchConfiguration('correct_sonar_clock_offset')},
+                        {'inter_fov_delay': LaunchConfiguration('inter_fov_delay')},
                         {'sonar_frame': LaunchConfiguration('sonar_frame')},
                         {'imu_frame': LaunchConfiguration('imu_frame')},
                     ]

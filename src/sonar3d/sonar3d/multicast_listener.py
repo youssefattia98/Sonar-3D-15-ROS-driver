@@ -31,6 +31,12 @@ from wlsonar.range_image_protocol import (
     UnknownProtobufTypeError,
 )
 from sonar3d.imu_conversion import imu_batch_to_messages
+from sonar3d.point_timestamps import (
+    DEFAULT_ROWS_PER_FOV,
+    inter_fov_delay_for_frame_frequency,
+    point_transmit_time_offset_seconds,
+    point_time_offset_seconds,
+)
 
 
 def set_acoustics(ip, enabled):
@@ -110,6 +116,9 @@ class TimerNode(Node):
         default_configure_speed = bool(yaml_defaults.get('configure_speed_of_sound', True))
         default_enable_imu = bool(yaml_defaults.get('enable_imu', True))
         default_correct_clock = bool(yaml_defaults.get('correct_sonar_clock_offset', True))
+        default_inter_fov_delay = float(yaml_defaults.get(
+            'inter_fov_delay', -1.0
+        ))
         default_sonar_frame = str(yaml_defaults.get('sonar_frame', 'sonar_frame')).strip()
         default_imu_frame = str(yaml_defaults.get('imu_frame', 'sonar_imu_frame')).strip()
         
@@ -121,6 +130,7 @@ class TimerNode(Node):
         self.declare_parameter('configure_speed_of_sound', default_configure_speed)
         self.declare_parameter('enable_imu', default_enable_imu)
         self.declare_parameter('correct_sonar_clock_offset', default_correct_clock)
+        self.declare_parameter('inter_fov_delay', default_inter_fov_delay)
         self.declare_parameter('sonar_frame', default_sonar_frame)
         self.declare_parameter('imu_frame', default_imu_frame)
 
@@ -133,6 +143,8 @@ class TimerNode(Node):
         self.correct_sonar_clock_offset = self.get_parameter(
             'correct_sonar_clock_offset'
         ).value
+        self.inter_fov_delay = self.get_parameter('inter_fov_delay').value
+        self._last_timing_frequency = None
         self.sonar_frame = self.get_parameter('sonar_frame').value
         self.imu_frame = self.get_parameter('imu_frame').value
         self.sonar_clock_offset_ns = None
@@ -445,11 +457,39 @@ class TimerNode(Node):
             )
             return
 
+        speed_of_sound = float(range_image.speed_of_sound)
+        if not math.isfinite(speed_of_sound) or speed_of_sound <= 0.0:
+            speed_of_sound = float(self.sonar_speed_of_sound)
+        if not math.isfinite(speed_of_sound) or speed_of_sound <= 0.0:
+            self.get_logger().warning(
+                f'Cannot timestamp sonar shot {sequence_id}: invalid speed '
+                f'of sound {range_image.speed_of_sound!r}.'
+            )
+            return
+
+        inter_fov_delay = float(self.inter_fov_delay)
+        if inter_fov_delay < 0.0:
+            try:
+                inter_fov_delay = inter_fov_delay_for_frame_frequency(
+                    float(range_image.frequency)
+                )
+            except ValueError as e:
+                self.get_logger().warning(
+                    f'Cannot timestamp sonar shot {sequence_id}: {e}'
+                )
+                return
+            if range_image.frequency != self._last_timing_frequency:
+                self.get_logger().info(
+                    f'Using nominal {inter_fov_delay * 1000.0:.3f} ms '
+                    f'inter-FOV delay for {range_image.frequency} Hz mode'
+                )
+                self._last_timing_frequency = range_image.frequency
+
         raw_points = range_image_to_xyz(range_image)
         points = []
-        for point, strength in zip(
+        for pixel_index, (point, strength) in enumerate(zip(
             raw_points, strength_image.image_pixel_data, strict=True
-        ):
+        )):
             if point is None:
                 continue
             try:
@@ -458,9 +498,36 @@ class TimerNode(Node):
                 continue
             if not all(math.isfinite(value) for value in (x, y, z)):
                 continue
+            vertical_row_from_bottom = pixel_index // range_image.width
+            range_m = (
+                float(range_image.image_pixel_data[pixel_index])
+                * float(range_image.image_pixel_scale)
+            )
+            try:
+                point_transmit_time = point_transmit_time_offset_seconds(
+                    vertical_row_from_bottom,
+                    inter_fov_delay,
+                    DEFAULT_ROWS_PER_FOV,
+                )
+                point_time = point_time_offset_seconds(
+                    vertical_row_from_bottom,
+                    range_m,
+                    speed_of_sound,
+                    inter_fov_delay,
+                    DEFAULT_ROWS_PER_FOV,
+                )
+            except ValueError as e:
+                self.get_logger().warning(
+                    f'Cannot timestamp sonar shot {sequence_id}: {e}'
+                )
+                return
             # Convert Water Linked FRD coordinates to ROS FLU while preserving
             # the corresponding 8-bit logarithmic reflection strength.
-            points.append((x, -y, -z, float(strength)))
+            # ``transmit_time`` and ``time`` are the outgoing transmission and
+            # echo-reception epochs in seconds relative to the header stamp.
+            points.append((
+                x, -y, -z, float(strength), float(point_time),
+                float(point_transmit_time)))
 
         header = Header()
         timestamp_ns = self._sonar_timestamp_ns(range_image.header.timestamp)
@@ -476,6 +543,14 @@ class TimerNode(Node):
             PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
             PointField(
                 name='intensity', offset=12,
+                datatype=PointField.FLOAT32, count=1
+            ),
+            PointField(
+                name='time', offset=16,
+                datatype=PointField.FLOAT32, count=1
+            ),
+            PointField(
+                name='transmit_time', offset=20,
                 datatype=PointField.FLOAT32, count=1
             ),
         ]

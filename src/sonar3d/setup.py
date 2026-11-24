@@ -4,7 +4,7 @@ from glob import glob
 
 package_name = 'sonar3d'
 
-sonar3d_packages = find_packages()
+sonar3d_packages = find_packages(exclude=('test', 'test.*'))
 wlsonar_packages = find_packages(where='wlsonar/src')
 
 setup(
@@ -39,7 +39,8 @@ setup(
     license='MIT',
     entry_points={
         'console_scripts': [
-            'sonar_publisher = sonar3d.multicast_listener:main'
+            'sonar_publisher = sonar3d.multicast_listener:main',
+            'sonar_add_point_timestamps = sonar3d.add_point_timestamps:main',
         ],
     },
 )
