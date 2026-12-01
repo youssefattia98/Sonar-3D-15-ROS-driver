@@ -39,7 +39,7 @@ def sonar_pythonpath():
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('sonar_ip', default_value='192.168.2.197'),
+        DeclareLaunchArgument('sonar_ip', default_value='192.168.2.50'),
         DeclareLaunchArgument('local_interface_ip', default_value='192.168.2.1'),
         DeclareLaunchArgument('speed_of_sound', default_value='1491'),
         DeclareLaunchArgument('sync_time', default_value='true'),

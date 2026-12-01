@@ -149,6 +149,7 @@ class TimerNode(Node):
         self.imu_frame = self.get_parameter('imu_frame').value
         self.sonar_clock_offset_ns = None
         self.last_sonar_timestamp_ns = None
+        self._clock_lock = threading.Lock()
         self._last_sonar_packet_monotonic = None
         self._configuration_completed_monotonic = None
         self._configuration_succeeded = False
@@ -229,6 +230,12 @@ class TimerNode(Node):
                     )
                 else:
                     sonar.set_time_manual(datetime.datetime.now(datetime.timezone.utc))
+                    # The multicast listener runs concurrently with this REST
+                    # call. Any offset observed before the clock was set is no
+                    # longer valid, even if the clock jumped forward.
+                    with self._clock_lock:
+                        self.sonar_clock_offset_ns = None
+                        self.last_sonar_timestamp_ns = None
                     self.get_logger().info("Synchronized sonar clock to this computer (UTC)")
             except Exception as e:
                 self.get_logger().warning(f"Could not synchronize sonar clock: {e}")
@@ -415,15 +422,16 @@ class TimerNode(Node):
             self._publish_sonar_frame(msg_obj.header.sequence_id)
         elif isinstance(msg_obj, ImuBatch):
             try:
-                if msg_obj.timestamp:
-                    self._update_sonar_clock_offset(
-                        msg_obj.timestamp[-1], received_at.nanoseconds
+                with self._clock_lock:
+                    if msg_obj.timestamp:
+                        self._update_sonar_clock_offset(
+                            msg_obj.timestamp[-1], received_at.nanoseconds
+                        )
+                    messages = imu_batch_to_messages(
+                        msg_obj,
+                        self.imu_frame,
+                        self.sonar_clock_offset_ns or 0,
                     )
-                messages = imu_batch_to_messages(
-                    msg_obj,
-                    self.imu_frame,
-                    self.sonar_clock_offset_ns or 0,
-                )
             except ValueError as e:
                 self.get_logger().warning(str(e))
                 return
@@ -531,7 +539,8 @@ class TimerNode(Node):
 
         header = Header()
         timestamp_ns = self._sonar_timestamp_ns(range_image.header.timestamp)
-        corrected_timestamp_ns = timestamp_ns + (self.sonar_clock_offset_ns or 0)
+        with self._clock_lock:
+            corrected_timestamp_ns = timestamp_ns + (self.sonar_clock_offset_ns or 0)
         header.stamp.sec, header.stamp.nanosec = divmod(
             corrected_timestamp_ns, 1_000_000_000
         )
